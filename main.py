@@ -9,7 +9,14 @@ from dotenv import load_dotenv
 from datetime import datetime, timedelta, timezone
 from fastapi import Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from services import create_order_service
+from services import (
+    create_order_service,
+    create_product_service,
+    get_products_service,
+    get_product_service,
+    update_product_service,
+    delete_product_service
+)
 from fastapi import Request
 from fastapi.responses import JSONResponse
 import logging
@@ -157,21 +164,7 @@ products = [
     description="Returns a list of all products stored in the SQLite database."
 )
 def get_products():
-    connection = sqlite3.connect(DATABASE)
-    connection.row_factory = sqlite3.Row
-
-    try:
-        cursor = connection.cursor()
-
-        cursor.execute(
-            "SELECT id, name, price, stock FROM products ORDER BY id"
-        )
-
-        rows = cursor.fetchall()
-        return [dict(row) for row in rows]
-
-    finally:
-        connection.close()
+    return get_products_service()
 
 
 @app.post(
@@ -181,31 +174,11 @@ def get_products():
     description="Creates a new product with a name, price, and stock quantity."
 )
 def create_product(product: ProductCreate):
-    connection = sqlite3.connect(DATABASE)
-
-    try:
-        cursor = connection.cursor()
-
-        cursor.execute(
-            """
-            INSERT INTO products (name, price, stock)
-            VALUES (?, ?, ?)
-            """,
-            (product.name, product.price, product.stock)
-        )
-
-        new_id = cursor.lastrowid
-        connection.commit()
-
-        return {
-            "id": new_id,
-            "name": product.name,
-            "price": product.price,
-            "stock": product.stock
-        }
-
-    finally:
-        connection.close()
+    return create_product_service(
+        product.name,
+        product.price,
+        product.stock
+    )
 
 
 @app.get(
@@ -214,29 +187,15 @@ def create_product(product: ProductCreate):
     description="Returns the details of a specific product using its ID."
 )
 def get_product(product_id: int):
-    connection = sqlite3.connect(DATABASE)
-    connection.row_factory = sqlite3.Row
+    product = get_product_service(product_id)
 
-    try:
-        cursor = connection.cursor()
-
-        cursor.execute(
-            "SELECT id, name, price, stock FROM products WHERE id = ?",
-            (product_id,)
+    if product is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Product not found"
         )
 
-        product = cursor.fetchone()
-
-        if product is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Product not found"
-            )
-
-        return dict(product)
-
-    finally:
-        connection.close()
+    return product
 
 
 @app.put(
@@ -245,43 +204,20 @@ def get_product(product_id: int):
     description="Updates the name, price, and stock quantity of an existing product."
 )
 def update_product(product_id: int, product: ProductCreate):
-    connection = sqlite3.connect(DATABASE)
+    updated_product = update_product_service(
+        product_id,
+        product.name,
+        product.price,
+        product.stock
+    )
 
-    try:
-        cursor = connection.cursor()
-
-        cursor.execute(
-            """
-            UPDATE products
-            SET name = ?, price = ?, stock = ?
-            WHERE id = ?
-            """,
-            (
-                product.name,
-                product.price,
-                product.stock,
-                product_id
-            )
+    if updated_product is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Product not found"
         )
 
-        if cursor.rowcount == 0:
-            raise HTTPException(
-                status_code=404,
-                detail="Product not found"
-            )
-
-        connection.commit()
-
-        return {
-            "id": product_id,
-            "name": product.name,
-            "price": product.price,
-            "stock": product.stock
-        }
-
-    finally:
-        connection.close()
-
+    return updated_product
 
 @app.delete(
     "/products/{product_id}",
@@ -289,38 +225,22 @@ def update_product(product_id: int, product: ProductCreate):
     description="Deletes a product by its ID if it has no associated orders."
 )
 def delete_product(product_id: int):
-    connection = sqlite3.connect(DATABASE)
-    connection.execute("PRAGMA foreign_keys = ON")
-
     try:
-        cursor = connection.cursor()
+        result = delete_product_service(product_id)
 
-        cursor.execute(
-            "DELETE FROM products WHERE id = ?",
-            (product_id,)
-        )
-
-        if cursor.rowcount == 0:
+        if result is None:
             raise HTTPException(
                 status_code=404,
                 detail="Product not found"
             )
 
-        connection.commit()
+        return result
 
-        return {
-            "message": "Product deleted successfully",
-            "deleted_id": product_id
-        }
-
-    except sqlite3.IntegrityError:
+    except ValueError as error:
         raise HTTPException(
             status_code=400,
-            detail="Product cannot be deleted because it has orders"
+            detail=str(error)
         )
-
-    finally:
-        connection.close()
 
 @app.post(
     "/orders",
